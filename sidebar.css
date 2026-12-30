@@ -1,9 +1,7 @@
 /* ==========================================
    Easy Draw.io - Sidebar Styles
-   Premium dark theme for browser sidebar
+   Dark theme for browser sidebar
    ========================================== */
-
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
 
 :root {
   --bg-primary: #0f0f1a;
@@ -43,7 +41,7 @@ body, html {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   background: var(--bg-primary);
   color: var(--text-primary);
   font-size: 13px;
@@ -188,119 +186,6 @@ body, html {
   background: var(--bg-hover);
   color: var(--text-primary);
   border-color: var(--border-light);
-}
-
-.btn-danger-ghost {
-  background: transparent;
-  color: var(--text-muted);
-}
-
-.btn-danger-ghost:hover {
-  color: var(--danger);
-  background: rgba(231, 76, 111, 0.1);
-}
-
-/* ==========================================
-   File Manager Panel
-   ========================================== */
-
-.file-panel {
-  display: none;
-  position: absolute;
-  top: var(--toolbar-height);
-  left: 0;
-  right: 0;
-  max-height: 320px;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
-  box-shadow: var(--shadow-lg);
-  z-index: 90;
-  overflow: hidden;
-  animation: slideDown 200ms ease;
-}
-
-.file-panel.open {
-  display: block;
-}
-
-@keyframes slideDown {
-  from { opacity: 0; transform: translateY(-8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.file-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-color);
-  font-weight: 600;
-  font-size: 12px;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.file-list {
-  overflow-y: auto;
-  max-height: 270px;
-  padding: 4px;
-}
-
-.file-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all var(--transition);
-  position: relative;
-}
-
-.file-item:hover {
-  background: var(--bg-hover);
-}
-
-.file-item.active {
-  background: var(--accent-glow);
-  border-left: 2px solid var(--accent);
-}
-
-.file-item-icon {
-  font-size: 16px;
-  flex-shrink: 0;
-}
-
-.file-item-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.file-item-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file-item-date {
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-top: 1px;
-}
-
-.file-item-actions {
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity var(--transition);
-}
-
-.file-item:hover .file-item-actions {
-  opacity: 1;
 }
 
 /* ==========================================
@@ -498,7 +383,7 @@ body, html {
   height: var(--status-height);
   padding: 0 10px;
   background: var(--bg-secondary);
-  border-top: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
   font-size: 11px;
   color: var(--text-muted);
   flex-shrink: 0;
@@ -588,6 +473,10 @@ body {
   background: linear-gradient(135deg, var(--success), #1da89c);
 }
 
+.toast.warning {
+  background: linear-gradient(135deg, var(--warning), #c98600);
+}
+
 .toast.error {
   background: linear-gradient(135deg, var(--danger), #c93d5c);
 }
@@ -627,20 +516,9 @@ body {
   background: var(--text-muted);
 }
 
-/* ==========================================
-   Rename Input
-   ========================================== */
-
-.rename-input {
-  width: 100%;
-  padding: 2px 4px;
-  background: var(--bg-primary);
-  border: 1px solid var(--accent);
-  border-radius: 3px;
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: 13px;
-  outline: none;
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* ==========================================

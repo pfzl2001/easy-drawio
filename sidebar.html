@@ -26,7 +26,7 @@
       </div>
     </div>
     <div class="toolbar-actions">
-      <button class="btn btn-icon" id="btn-new" title="New Diagram">
+      <button class="btn btn-icon" id="btn-new" title="New Diagram" aria-label="New Diagram">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
           <polyline points="14 2 14 8 20 8" />
@@ -34,14 +34,14 @@
           <line x1="9" y1="15" x2="15" y2="15" />
         </svg>
       </button>
-      <button class="btn btn-icon" id="btn-save" title="Save">
+      <button class="btn btn-icon" id="btn-save" title="Save" aria-label="Save">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
           <polyline points="17 21 17 13 7 13 7 21" />
           <polyline points="7 3 7 8 15 8" />
         </svg>
       </button>
-      <button class="btn btn-icon" id="btn-export" title="Export">
+      <button class="btn btn-icon" id="btn-export" title="Export" aria-label="Export">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
           <polyline points="7 10 12 15 17 10" />
@@ -49,7 +49,7 @@
         </svg>
       </button>
       <div class="toolbar-divider"></div>
-      <button class="btn btn-icon btn-accent" id="btn-code" title="Import Code (Mermaid/PlantUML)">
+      <button class="btn btn-icon btn-accent" id="btn-code" title="Import Code (Draw.io XML / Mermaid / PlantUML)" aria-label="Import Code">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="16 18 22 12 16 6" />
           <polyline points="8 6 2 12 8 18" />
@@ -57,7 +57,7 @@
         </svg>
       </button>
       <div class="toolbar-divider"></div>
-      <button class="btn btn-icon" id="btn-auto-update" title="Auto-update: ON (click to toggle)">
+      <button class="btn btn-icon" id="btn-auto-update" title="Auto-update: ON (click to toggle)" aria-label="Toggle Auto-update">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M1 4v6h6" />
           <path d="M23 20v-6h-6" />
@@ -104,7 +104,7 @@
       </div>
       <div class="modal-body">
         <div class="form-group">
-          <label for="code-type">Code Formats</label>
+          <label for="code-type">Code Format</label>
           <select id="code-type" class="form-select">
             <option value="drawio-xml">Draw.io XML</option>
             <option value="mermaid">Mermaid</option>
@@ -113,12 +113,8 @@
         </div>
         <div class="form-group">
           <label for="code-input">Code</label>
-          <textarea id="code-input" class="form-textarea" rows="10" placeholder="graph TD;
-  A[Start] --> B{Decision};
-  B -->|Yes| C[Action 1];
-  B -->|No| D[Action 2];
-  C --> E[End];
-  D --> E;"></textarea>
+          <textarea id="code-input" class="form-textarea" rows="10" autocomplete="off" spellcheck="false"
+            placeholder="<mxGraphModel><root><mxCell id=&quot;0&quot;/><mxCell id=&quot;1&quot; parent=&quot;0&quot;/></root></mxGraphModel>"></textarea>
         </div>
       </div>
       <div class="modal-footer">
@@ -136,7 +132,7 @@
 
   <!-- Draw.io iframe -->
   <iframe id="drawio-frame"
-    src="https://embed.diagrams.net/?embed=1&ui=min&spin=1&proto=json&noSaveBtn=0&noExitBtn=1&saveAndExit=0"
+    src="https://embed.diagrams.net/?embed=1&ui=min&spin=1&proto=json&configure=1&noSaveBtn=0&noExitBtn=1&saveAndExit=0"
     allow="fullscreen"></iframe>
 
   <script src="sidebar.js"></script>

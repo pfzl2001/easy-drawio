@@ -10,12 +10,20 @@
     // Constants & State
     // ==========================================
 
+    const DRAWIO_ORIGIN = 'https://embed.diagrams.net';
     const EMPTY_DIAGRAM = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>';
+    const CODE_PLACEHOLDERS = {
+        'drawio-xml': '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>',
+        'mermaid': 'graph TD;\n  A[Start] --> B{Decision};\n  B -->|Yes| C[Action 1];\n  B -->|No| D[Action 2];\n  C --> E[End];\n  D --> E;',
+        'plantuml': '@startuml\nAlice -> Bob: Request\nBob --> Alice: Response\n@enduml',
+    };
 
     let currentTabId = null;
+    let currentWindowId = null;
     let drawioIsReady = false;
-    let pendingExportName = null;
-    let saveToStorageFlag = false;
+    let pendingLoadRequest = null;
+    // Queue of export requests: { mode: 'save' | 'export-drawio' | 'export-file', fileName?: string, format?: string }
+    const pendingExports = [];
 
     // DOM References
     const iframe = document.getElementById('drawio-frame');
@@ -51,37 +59,72 @@
     // Draw.io Communication & Tab Data Loading
     // ==========================================
 
+    function sanitizeFilename(name, fallback) {
+        const cleaned = String(name || '')
+            .replace(/\.(xml|png|svg|drawio)$/i, '')
+            .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+            .trim();
+        return cleaned || fallback;
+    }
+
+    function escapeXmlAttr(value) {
+        return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
     function requestTabId() {
-        chrome.runtime.sendMessage({ action: 'getTabId' }, function (response) {
-            if (chrome.runtime.lastError) return;
-            if (response && response.tabId) {
-                const isNewTab = currentTabId !== response.tabId;
-                currentTabId = response.tabId;
-                statusFile.textContent = `Tab Context: #${currentTabId}`;
-                if (isNewTab && drawioIsReady) {
-                    loadDataForCurrentTab();
+        const sendQuery = (windowId) => {
+            chrome.runtime.sendMessage({ action: 'getTabId', windowId }, (response) => {
+                if (chrome.runtime.lastError) return;
+                if (response && typeof response.tabId === 'number') {
+                    const isNewTab = currentTabId !== response.tabId;
+                    currentTabId = response.tabId;
+                    if (typeof response.windowId === 'number') currentWindowId = response.windowId;
+                    statusFile.textContent = `Tab Context: #${currentTabId}`;
+                    if (isNewTab && drawioIsReady && !pendingLoadRequest) {
+                        loadDataForCurrentTab();
+                    }
+                } else {
+                    statusFile.textContent = 'Global Context';
                 }
-            } else {
-                statusFile.textContent = 'Global Context';
-            }
-        });
+            });
+        };
+
+        if (chrome.windows && chrome.windows.getCurrent) {
+            chrome.windows.getCurrent((win) => {
+                if (!chrome.runtime.lastError && win && typeof win.id === 'number') {
+                    currentWindowId = win.id;
+                    sendQuery(win.id);
+                } else {
+                    sendQuery(undefined);
+                }
+            });
+        } else {
+            sendQuery(undefined);
+        }
     }
 
     requestTabId();
 
-    function getStorageKey() {
-        return currentTabId ? `drawio_data_tab_${currentTabId}` : 'drawio_data_global';
+    function getStorageKey(tabId = currentTabId) {
+        return tabId !== null ? `drawio_data_tab_${tabId}` : 'drawio_data_global';
     }
 
     function loadDataForCurrentTab() {
-        if (!currentTabId) return;
-        const storageKey = getStorageKey();
-        chrome.storage.local.get([storageKey], function (result) {
-            if (result[storageKey]) {
-                renderXmlToDrawio(result[storageKey]);
-            } else {
-                renderXmlToDrawio(EMPTY_DIAGRAM);
+        const requestedTabId = currentTabId;
+        const storageKey = getStorageKey(requestedTabId);
+        chrome.storage.local.get([storageKey], (result) => {
+            if (chrome.runtime.lastError) {
+                updateStatus('Storage read error', false);
+                return;
             }
+            // Ignore stale async callback if user already switched tabs
+            if (requestedTabId !== currentTabId) return;
+            const xml = result[storageKey] || EMPTY_DIAGRAM;
+            sendLoadMessage({ action: 'load', xml, autosave: 1 });
         });
     }
 
@@ -90,14 +133,25 @@
      */
     function sendToDrawio(message) {
         if (iframe && iframe.contentWindow) {
-            iframe.contentWindow.postMessage(JSON.stringify(message), '*');
+            iframe.contentWindow.postMessage(JSON.stringify(message), DRAWIO_ORIGIN);
         }
+    }
+
+    function sendLoadMessage(loadMsg) {
+        if (!drawioIsReady) {
+            pendingLoadRequest = loadMsg;
+            showToast('Queued until Draw.io finishes loading', 'warning');
+            return;
+        }
+        sendToDrawio(loadMsg);
     }
 
     /**
      * Handle all messages coming from the Draw.io iframe.
      */
-    window.addEventListener('message', function (event) {
+    window.addEventListener('message', (event) => {
+        if (event.origin !== DRAWIO_ORIGIN) return;
+        if (iframe && event.source !== iframe.contentWindow) return;
         if (!event.data || typeof event.data !== 'string') return;
         try {
             const msg = JSON.parse(event.data);
@@ -112,7 +166,11 @@
             case 'init':
                 drawioIsReady = true;
                 updateStatus('Connected', true);
-                if (currentTabId !== null) {
+                if (pendingLoadRequest) {
+                    const queued = pendingLoadRequest;
+                    pendingLoadRequest = null;
+                    sendToDrawio(queued);
+                } else {
                     loadDataForCurrentTab();
                 }
                 break;
@@ -122,6 +180,11 @@
                 if (msg.xml) {
                     const storageKey = getStorageKey();
                     chrome.storage.local.set({ [storageKey]: msg.xml }, () => {
+                        if (chrome.runtime.lastError) {
+                            updateStatus('Save failed', false);
+                            showToast('Failed to save diagram locally', 'error');
+                            return;
+                        }
                         updateStatus(msg.event === 'autosave' ? 'Auto-saved' : 'Saved', true);
                         if (msg.event === 'save') {
                             showToast('Diagram saved for this tab', 'success');
@@ -143,7 +206,7 @@
                 sendToDrawio({
                     action: 'configure',
                     config: {
-                        defaultFonts: ['Inter', 'Helvetica', 'Times New Roman', 'Arial'],
+                        defaultFonts: ['Helvetica', 'Arial', 'Times New Roman', 'PingFang SC', 'Microsoft YaHei'],
                     },
                 });
                 break;
@@ -154,14 +217,20 @@
      * Render XML directly to Draw.io
      */
     function renderXmlToDrawio(xmlString) {
-        if (!drawioIsReady) {
-            showToast('Rendering queued (Draw.io not ready)', 'warning');
-            return;
-        }
-
-        sendToDrawio({
+        sendLoadMessage({
             action: 'load',
             xml: xmlString,
+            autosave: 1,
+        });
+    }
+
+    function renderMermaidToDrawio(mermaidCode) {
+        sendLoadMessage({
+            action: 'load',
+            descriptor: {
+                format: 'mermaid',
+                data: mermaidCode,
+            },
             autosave: 1,
         });
     }
@@ -171,12 +240,18 @@
     // ==========================================
 
     function handleExport(msg) {
-        // If this export was triggered by the Save button, persist to storage instead of downloading
-        if (saveToStorageFlag) {
-            saveToStorageFlag = false;
-            if (msg.data) {
-                const storageKey = getStorageKey();
-                chrome.storage.local.set({ [storageKey]: msg.data }, () => {
+        const req = pendingExports.shift() || { mode: 'export-file' };
+        const payload = msg.data || msg.xml;
+
+        if (req.mode === 'save') {
+            if (payload) {
+                const storageKey = getStorageKey(req.tabId !== undefined ? req.tabId : currentTabId);
+                chrome.storage.local.set({ [storageKey]: payload }, () => {
+                    if (chrome.runtime.lastError) {
+                        updateStatus('Save failed', false);
+                        showToast('Failed to save diagram locally', 'error');
+                        return;
+                    }
                     updateStatus('Saved', true);
                     showToast('Diagram saved for this tab', 'success');
                     sendToDrawio({ action: 'status', message: 'Saved', modified: false });
@@ -185,17 +260,42 @@
             return;
         }
 
-        if (!msg.data) return;
-        const fileName = pendingExportName || `diagram_tab_${currentTabId || 'export'}`;
-        pendingExportName = null;
-
-        if (msg.format === 'xml' || msg.format === 'svg') {
-            downloadTextFile(msg.data, `${fileName}.${msg.format}`, `application/${msg.format === 'svg' ? 'svg+xml' : 'xml'}`);
-        } else if (msg.format === 'png') {
-            downloadDataUrl(msg.data, `${fileName}.png`);
+        if (!payload) {
+            showToast('No diagram data received for export', 'error');
+            return;
         }
 
-        showToast(`Exported as ${msg.format.toUpperCase()}`, 'success');
+        const defaultName = `diagram_tab_${currentTabId !== null ? currentTabId : 'export'}`;
+        const fileName = req.fileName || defaultName;
+
+        if (req.mode === 'export-drawio') {
+            const ext = req.format === 'xml' ? 'xml' : 'drawio';
+            if (typeof payload === 'string' && payload.startsWith('data:')) {
+                downloadDataUrl(payload, `${fileName}.${ext}`);
+            } else {
+                downloadTextFile(payload, `${fileName}.${ext}`, 'application/xml');
+            }
+            showToast(`Exported as ${ext.toUpperCase()}`, 'success');
+            return;
+        }
+
+        if (msg.format === 'png') {
+            downloadDataUrl(payload, `${fileName}.png`);
+        } else if (msg.format === 'svg' || msg.format === 'xmlsvg') {
+            if (typeof payload === 'string' && payload.startsWith('data:')) {
+                downloadDataUrl(payload, `${fileName}.svg`);
+            } else {
+                downloadTextFile(payload, `${fileName}.svg`, 'image/svg+xml');
+            }
+        } else {
+            if (typeof payload === 'string' && payload.startsWith('data:')) {
+                downloadDataUrl(payload, `${fileName}.${msg.format || 'xml'}`);
+            } else {
+                downloadTextFile(payload, `${fileName}.${msg.format || 'xml'}`, 'application/xml');
+            }
+        }
+
+        showToast(`Exported as ${(msg.format || 'xml').toUpperCase()}`, 'success');
     }
 
     function downloadTextFile(content, filename, mimeType) {
@@ -219,25 +319,37 @@
     }
 
     function requestExport(format) {
-        const defaultName = `diagram_tab_${currentTabId || 'export'}`;
-        let customName = prompt('Enter file name for export:', defaultName);
-        if (customName === null || customName.trim() === '') return;
-
-        customName = customName.replace(/\.(xml|png|svg|drawio)$/i, '').trim() || defaultName;
+        const defaultName = `diagram_tab_${currentTabId !== null ? currentTabId : 'export'}`;
+        const rawName = prompt('Enter file name for export:', defaultName);
+        if (rawName === null) {
+            closeExportMenu();
+            return;
+        }
+        const fileName = sanitizeFilename(rawName, defaultName);
 
         if (format === 'xml' || format === 'drawio') {
-            const storageKey = getStorageKey();
-            chrome.storage.local.get([storageKey], function (result) {
-                if (result[storageKey]) {
-                    const extension = format === 'drawio' ? '.drawio' : '.xml';
-                    downloadTextFile(result[storageKey], `${customName}${extension}`, 'application/xml');
-                    showToast(`Exported as ${format.toUpperCase()}`, 'success');
-                } else {
-                    showToast('No diagram to export', 'error');
-                }
-            });
+            if (drawioIsReady) {
+                pendingExports.push({ mode: 'export-drawio', fileName, format });
+                sendToDrawio({ action: 'export', format: 'xml' });
+            } else {
+                const storageKey = getStorageKey();
+                chrome.storage.local.get([storageKey], (result) => {
+                    if (!chrome.runtime.lastError && result[storageKey]) {
+                        const extension = format === 'drawio' ? '.drawio' : '.xml';
+                        downloadTextFile(result[storageKey], `${fileName}${extension}`, 'application/xml');
+                        showToast(`Exported as ${format.toUpperCase()}`, 'success');
+                    } else {
+                        showToast('No diagram to export', 'error');
+                    }
+                });
+            }
         } else {
-            pendingExportName = customName;
+            if (!drawioIsReady) {
+                showToast('Draw.io is still loading, please try again', 'warning');
+                closeExportMenu();
+                return;
+            }
+            pendingExports.push({ mode: 'export-file', fileName, format });
             sendToDrawio({
                 action: 'export',
                 format: format,
@@ -252,7 +364,11 @@
     // ==========================================
 
     function triggerSave() {
-        saveToStorageFlag = true;
+        if (!drawioIsReady) {
+            showToast('Draw.io is still loading', 'warning');
+            return;
+        }
+        pendingExports.push({ mode: 'save', tabId: currentTabId });
         sendToDrawio({ action: 'export', format: 'xml' });
     }
 
@@ -274,17 +390,10 @@
     // Code-to-Diagram Interface
     // ==========================================
 
-    function convertMermaidToXml(code) {
-        return `<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
-      <mxCell id="2" value="" style="shape=mxgraph.mermaid.abstract.mermaid;link=data:text/plain,${encodeURIComponent(code)};" vertex="1" parent="1">
-        <mxGeometry x="20" y="20" width="400" height="300" as="geometry"/>
-      </mxCell>
-    </root></mxGraphModel>`;
-    }
-
     function convertPlantumlToXml(code) {
+        const imageUrl = `https://www.plantuml.com/plantuml/svg/~h${plantumlHexEncode(code)}`;
         return `<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
-      <mxCell id="2" value="" style="shape=image;editableCssRules=.*;image=https://www.plantuml.com/plantuml/svg/~1${plantumlEncode(code)};" vertex="1" parent="1">
+      <mxCell id="2" value="" style="${escapeXmlAttr(`shape=image;editableCssRules=.*;image=${imageUrl};`)}" vertex="1" parent="1">
         <mxGeometry x="20" y="20" width="400" height="300" as="geometry"/>
       </mxCell>
     </root></mxGraphModel>`;
@@ -301,29 +410,24 @@
         if (codeType === 'drawio-xml') {
             renderXmlToDrawio(trimmed);
             showToast('Imported Draw.io XML', 'success');
-            closeCodeModal();
-            return;
-        }
-
-        let xml;
-        if (codeType === 'mermaid') {
-            xml = convertMermaidToXml(trimmed);
+        } else if (codeType === 'mermaid') {
+            renderMermaidToDrawio(trimmed);
+            showToast('Inserted Mermaid diagram', 'success');
         } else if (codeType === 'plantuml') {
-            xml = convertPlantumlToXml(trimmed);
-        }
-
-        if (xml) {
-            renderXmlToDrawio(xml);
-            showToast(`Inserted ${codeType} diagram`, 'success');
+            renderXmlToDrawio(convertPlantumlToXml(trimmed));
+            showToast('Inserted PlantUML diagram', 'success');
         }
         closeCodeModal();
     }
 
-    function plantumlEncode(text) {
-        return btoa(unescape(encodeURIComponent(text)))
-            .replace(/\+/g, '-')
-            .replace(/\//g, '_')
-            .replace(/=+$/, '');
+    // Official PlantUML uncompressed UTF-8 hex encoding (~h prefix)
+    function plantumlHexEncode(text) {
+        const bytes = new TextEncoder().encode(text);
+        let hex = '';
+        for (let i = 0; i < bytes.length; i++) {
+            hex += bytes[i].toString(16).padStart(2, '0');
+        }
+        return hex;
     }
 
     // ==========================================
@@ -373,21 +477,21 @@
         if (notifyBar) notifyBar.classList.remove('visible');
     }
 
-    function applyPendingDetection() {
-        if (!pendingDetection) return;
-        const xml = resolveDetectedXml(pendingDetection.payload, pendingDetection.type);
-        renderXmlToDrawio(xml);
-        showToast('Diagram updated from AI response!', 'success');
-        hideNotifyBar();
+    function applyDetectedDiagram(payload, type) {
+        if (type === 'mermaid') {
+            renderMermaidToDrawio(payload);
+        } else if (type === 'plantuml') {
+            renderXmlToDrawio(convertPlantumlToXml(payload));
+        } else {
+            renderXmlToDrawio(payload);
+        }
     }
 
-    /**
-     * Convert detected payload to Draw.io XML based on its type.
-     */
-    function resolveDetectedXml(payload, type) {
-        if (type === 'mermaid') return convertMermaidToXml(payload);
-        if (type === 'plantuml') return convertPlantumlToXml(payload);
-        return payload; // already XML
+    function applyPendingDetection() {
+        if (!pendingDetection) return;
+        applyDetectedDiagram(pendingDetection.payload, pendingDetection.type);
+        showToast('Diagram updated from AI response!', 'success');
+        hideNotifyBar();
     }
 
     // Listen for messages from background (content script relay + tab events)
@@ -402,18 +506,21 @@
             const type = request.type || 'xml';
 
             if (autoUpdateEnabled) {
-                const xml = resolveDetectedXml(request.xml, type);
-                renderXmlToDrawio(xml);
+                applyDetectedDiagram(request.xml, type);
                 showToast('Diagram auto-updated from AI!', 'success');
             } else {
                 showNotifyBar(request.xml, type);
             }
         }
 
-        // Tab switched — reload data for the newly active tab
-        if (request.action === 'tabActivated' && request.tabId) {
+        // Tab switched — reload data only if the switch happened in this sidebar's window
+        if (request.action === 'tabActivated' && typeof request.tabId === 'number') {
+            if (currentWindowId !== null && typeof request.windowId === 'number' && request.windowId !== currentWindowId) {
+                return;
+            }
             if (currentTabId !== request.tabId) {
                 currentTabId = request.tabId;
+                hideNotifyBar();
                 statusFile.textContent = `Tab Context: #${currentTabId}`;
                 if (drawioIsReady) {
                     loadDataForCurrentTab();
@@ -421,8 +528,8 @@
             }
         }
 
-        // Tab page reloaded — re-request tab context
-        if (request.action === 'tabUpdated' && request.tabId) {
+        // Tab page reloaded
+        if (request.action === 'tabUpdated' && typeof request.tabId === 'number') {
             if (request.tabId === currentTabId) {
                 updateStatus('Page refreshed', true);
             }
@@ -505,11 +612,21 @@
     const btnCancelCode = document.getElementById('btn-cancel-code');
     if (btnCancelCode) btnCancelCode.addEventListener('click', closeCodeModal);
 
+    const codeTypeSelect = document.getElementById('code-type');
+    const codeInputEl = document.getElementById('code-input');
+    if (codeTypeSelect && codeInputEl) {
+        const syncPlaceholder = () => {
+            codeInputEl.placeholder = CODE_PLACEHOLDERS[codeTypeSelect.value] || '';
+        };
+        codeTypeSelect.addEventListener('change', syncPlaceholder);
+        syncPlaceholder();
+    }
+
     const btnInsertCode = document.getElementById('btn-insert-code');
     if (btnInsertCode) {
         btnInsertCode.addEventListener('click', () => {
-            const codeType = document.getElementById('code-type').value;
-            const codeString = document.getElementById('code-input').value;
+            const codeType = codeTypeSelect ? codeTypeSelect.value : 'drawio-xml';
+            const codeString = codeInputEl ? codeInputEl.value : '';
             insertDiagramFromCode(codeType, codeString);
         });
     }

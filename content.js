@@ -8,10 +8,21 @@
   'use strict';
 
   const detectedHashes = new Set();
+  const MAX_DETECTED_HASHES = 500;
   let debounceTimer = null;
   const DEBOUNCE_MS = 1500;
 
   const MX_REGEX = /<mxGraphModel[\s\S]*?<\/mxGraphModel>/g;
+
+  function recordHash(hash) {
+    if (detectedHashes.has(hash)) return false;
+    if (detectedHashes.size >= MAX_DETECTED_HASHES) {
+      const oldest = detectedHashes.values().next().value;
+      if (oldest !== undefined) detectedHashes.delete(oldest);
+    }
+    detectedHashes.add(hash);
+    return true;
+  }
 
   /**
    * djb2 hash for fast deduplication
@@ -45,16 +56,16 @@
     const codeBlocks = document.querySelectorAll('code, pre');
 
     for (const block of codeBlocks) {
+      // Skip <code> inside <pre> for XML check (parent <pre> already covers it)
+      const isCodeInPre = block.tagName === 'CODE' && block.parentElement && block.parentElement.tagName === 'PRE';
       const text = block.textContent || '';
 
       // --- Draw.io XML detection ---
-      if (text.length >= 30 && text.includes('<mxGraphModel')) {
+      if (!isCodeInPre && text.length >= 30 && text.includes('<mxGraphModel')) {
         const matches = text.match(MX_REGEX);
         if (matches) {
           for (const xml of matches) {
-            const hash = hashString(xml);
-            if (detectedHashes.has(hash)) continue;
-            detectedHashes.add(hash);
+            if (!recordHash('xml:' + hashString(xml))) continue;
             sendDetected(xml, 'xml');
           }
         }
@@ -65,24 +76,16 @@
         const cls = block.className || '';
         if (cls.includes('mermaid') || cls.includes('language-mermaid')) {
           const trimmed = text.trim();
-          if (trimmed.length >= 10) {
-            const hash = hashString('mermaid:' + trimmed);
-            if (!detectedHashes.has(hash)) {
-              detectedHashes.add(hash);
-              sendDetected(trimmed, 'mermaid');
-            }
+          if (trimmed.length >= 10 && recordHash('mermaid:' + hashString(trimmed))) {
+            sendDetected(trimmed, 'mermaid');
           }
         }
 
         // --- PlantUML detection ---
         if (cls.includes('plantuml') || cls.includes('language-plantuml') || cls.includes('puml') || cls.includes('language-puml')) {
           const trimmed = text.trim();
-          if (trimmed.length >= 10) {
-            const hash = hashString('plantuml:' + trimmed);
-            if (!detectedHashes.has(hash)) {
-              detectedHashes.add(hash);
-              sendDetected(trimmed, 'plantuml');
-            }
+          if (trimmed.length >= 10 && recordHash('plantuml:' + hashString(trimmed))) {
+            sendDetected(trimmed, 'plantuml');
           }
         }
       }
@@ -97,14 +100,21 @@
     debounceTimer = setTimeout(scanDocument, DEBOUNCE_MS);
   }
 
-  // Start observing — childList + characterData + subtree covers all streaming patterns
-  if (document.body) {
+  function startObserver() {
+    if (!document.body) return;
     const observer = new MutationObserver(onMutation);
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       characterData: true,
     });
+  }
+
+  // Start observing — childList + characterData + subtree covers all streaming patterns
+  if (document.body) {
+    startObserver();
+  } else {
+    document.addEventListener('DOMContentLoaded', startObserver, { once: true });
   }
 
   // Initial scan for content already present when the script loads

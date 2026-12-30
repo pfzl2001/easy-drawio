@@ -17,6 +17,7 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
   chrome.runtime.sendMessage({
     action: 'tabActivated',
     tabId: activeInfo.tabId,
+    windowId: activeInfo.windowId,
   }).catch(() => {});
 });
 
@@ -42,12 +43,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   // Provide the active Tab ID to the sidebar
   if (request.action === 'getTabId') {
     if (sender.tab) {
-      sendResponse({ tabId: sender.tab.id });
-    } else {
-      chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
-        sendResponse({ tabId: (tabs && tabs.length > 0) ? tabs[0].id : null });
-      });
+      sendResponse({ tabId: sender.tab.id, windowId: sender.tab.windowId });
+      return false;
     }
+    const query = (typeof request.windowId === 'number')
+      ? { active: true, windowId: request.windowId }
+      : { active: true, lastFocusedWindow: true };
+    chrome.tabs.query(query, (tabs) => {
+      if (chrome.runtime.lastError || !tabs || tabs.length === 0) {
+        sendResponse({ tabId: null, windowId: null });
+        return;
+      }
+      sendResponse({ tabId: tabs[0].id, windowId: tabs[0].windowId });
+    });
     return true; // async sendResponse
   }
 
@@ -68,5 +76,5 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // Clean up storage data when a tab is closed
 chrome.tabs.onRemoved.addListener((tabId) => {
   const storageKey = `drawio_data_tab_${tabId}`;
-  chrome.storage.local.remove(storageKey);
+  chrome.storage.local.remove(storageKey).catch(() => {});
 });
